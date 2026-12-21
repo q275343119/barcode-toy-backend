@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local backend data
+/data/
+/.uv-cache/
+/production.env
+/sample.pcm

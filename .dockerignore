@@ -1,0 +1,10 @@
+.git
+.idea
+.env
+.venv
+.uv-cache
+data
+tests
+**/__pycache__
+.*_cache
+production.env
