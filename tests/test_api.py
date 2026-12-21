@@ -305,3 +305,88 @@ async def test_openapi_describes_the_device_contract(backend):
     assert responses["422"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ErrorResponse",
     }
+
+
+async def test_text_to_speech_bypasses_product_pcm_cache(backend):
+    _, client, adapter, config = backend
+    await add_product(client)
+    synthesized = await client.post(
+        "/api/v1/tts",
+        headers={**DEVICE, "X-Request-ID": "direct-tts"},
+        json={"text": "  可口可乐，三元五角  "},
+    )
+    assert synthesized.status_code == 200
+    assert synthesized.headers["X-Result"] == "speech_generated"
+    assert synthesized.headers["X-Cache"] == "bypass"
+    assert synthesized.headers["X-Request-ID"] == "direct-tts"
+    assert (
+        synthesized.headers["Content-Type"]
+        == "audio/pcm; rate=16000; channels=1; format=s16le"
+    )
+    assert synthesized.headers["X-Audio-Encoding"] == "pcm_s16le"
+    assert "Content-Length" not in synthesized.headers
+    assert len(synthesized.content) == 16000 and any(synthesized.content)
+    assert not list(config.audio_cache_dir.rglob("*"))
+
+    product = await client.get(SPEECH, headers=DEVICE)
+    assert product.headers["X-Result"] == "product_found"
+    assert product.headers["X-Cache"] == "miss"
+    (cache_file,) = config.audio_cache_dir.rglob("*.pcm")
+    assert product.content == cache_file.read_bytes()
+
+    repeated = await client.post(
+        "/api/v1/tts", headers=DEVICE, json={"text": "可口可乐，三元五角"}
+    )
+    assert repeated.status_code == 200
+    assert repeated.headers["X-Cache"] == "bypass"
+    assert repeated.content == synthesized.content
+    assert [call[0] for call in adapter.calls] == ["可口可乐，三元五角"] * 3
+
+    product = await client.get(SPEECH, headers=DEVICE)
+    assert product.headers["X-Cache"] == "hit"
+    assert len(adapter.calls) == 3
+
+
+async def test_text_to_speech_requires_device_key_and_shared_quota(backend):
+    _, client, adapter, _ = backend
+    for headers in ({}, ADMIN):
+        response = await client.post(
+            "/api/v1/tts", headers=headers, json={"text": "您好"}
+        )
+        assert response.status_code == 401
+        assert response.json()["error"]["code"] == "unauthorized_device"
+    for _ in range(20):
+        assert (
+            await client.get(f"{PRODUCTS}/01234567", headers=DEVICE)
+        ).status_code == 404
+    response = await client.post("/api/v1/tts", headers=DEVICE, json={"text": "您好"})
+    assert response.status_code == 429
+    assert "Retry-After" in response.headers
+    assert not adapter.calls
+    response = await client.post(
+        "/api/v1/tts", headers=OTHER_DEVICE, json={"text": "您好"}
+    )
+    assert response.status_code == 200
+
+
+async def test_text_to_speech_validation_and_fallback(backend):
+    _, client, adapter, config = backend
+    for payload in ({}, {"text": 123}, {"text": " \t "}, {"text": "啊" * 101}):
+        response = await client.post("/api/v1/tts", headers=DEVICE, json=payload)
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "validation_error"
+    assert not adapter.calls
+    response = await client.post(
+        "/api/v1/tts", headers=DEVICE, json={"text": "啊" * 100}
+    )
+    assert response.status_code == 200
+    adapter.failure = "before"
+    response = await client.post(
+        "/api/v1/tts", headers=DEVICE, json={"text": "欢迎光临"}
+    )
+    assert response.status_code == 200
+    assert response.headers["X-Result"] == "tts_timeout"
+    assert response.headers["X-Cache"] == "bypass"
+    assert (
+        response.content == (config.static_audio_dir / "service_error.pcm").read_bytes()
+    )

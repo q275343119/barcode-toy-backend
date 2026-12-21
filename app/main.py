@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1.admin_products import router as admin_router
 from app.api.v1.products import router as device_router
+from app.api.v1.tts import router as tts_router
 from app.application.speech_service import SpeechService
 from app.core.config import Settings
 from app.core.errors import AppError
@@ -74,6 +75,7 @@ def create_app(
     app.add_middleware(RequestContext)
     app.include_router(admin_router)
     app.include_router(device_router)
+    app.include_router(tts_router)
 
     @app.exception_handler(AppError)
     async def app_error(request: Request, exc: AppError) -> JSONResponse:

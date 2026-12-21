@@ -155,7 +155,8 @@ MVP 的成功标准不是建立真实商业商品库，而是让孩子扫描家�
 | 方法与路径 | 用途 | 成功响应 |
 | --- | --- | --- |
 | `GET /api/v1/products/{barcode}` | 调试或管理端查询商品 | JSON 商品信息 |
-| `GET /api/v1/products/{barcode}/speech` | ESP32 请求播报 | 流式 PCM 音频 |
+| `GET /api/v1/products/{barcode}/speech` | ESP32 请求商品播报 | 流式 PCM 音频 |
+| `POST /api/v1/tts` | 设备提交 1 至 100 字符的文本播报 | 流式 PCM 音频，跳过缓存 |
 | `POST /api/v1/admin/products` | 新增商品 | JSON 商品信息 |
 | `PATCH /api/v1/admin/products/{barcode}` | 修改或停用商品 | JSON 商品信息 |
 | `GET /healthz` | 进程存活检查 | 简单 JSON |

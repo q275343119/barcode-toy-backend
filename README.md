@@ -36,11 +36,14 @@ sherpa-onnx 在启动时加载模型，合成整句后转成 16 kHz 单声道 S1
 | --- | --- | --- |
 | GET | `/api/v1/products/{barcode}` | 设备 |
 | GET | `/api/v1/products/{barcode}/speech` | 设备 |
+| POST | `/api/v1/tts` | 设备 |
 | POST | `/api/v1/admin/products` | 管理 |
 | GET / PATCH | `/api/v1/admin/products/{barcode}` | 管理 |
 | GET | `/healthz`、`/readyz` | 无 |
 
 条码按 URL 段编码并保留前导零。管理端使用 `status=inactive` 停用商品，显式 `null` 可清除自定义文案和音色。设备据 `X-Result` 区分正常播报、未知商品、停用和服务故障。可播放提示返回 200。仓库内置三段 Windows 中文语音生成的离线提示，即使 TTS 不可用也可播放。PCM 无文件头，HTTP/1.1 客户端应支持 chunked 及边接收边写入 I²S。流在首块发送后中断时，设备可按超时或不完整响应重试一次。
+
+`POST /api/v1/tts` 可直接播报文本。发送 `Content-Type: application/json` 和请求体 `{"text":"欢迎光临"}`，使用同一个设备 Bearer 密钥。文本去掉首尾空白后须有 1 至 100 个 Unicode 字符。响应为与商品播报一致的分块 PCM，成功时 `X-Result: speech_generated`。两个接口共享设备限流和故障提示。文本播报每次合成，跳过磁盘缓存并返回 `X-Cache: bypass`。商品播报继续使用音频缓存。
 
 `/readyz` 检查已迁移的商品表和缓存目录，并报告当前 TTS 适配器。服务日志按请求输出 JSON，包含首字节、TTS 耗时、缓存状态和流中断，可据此计算延迟分位数与命中率。
 

@@ -26,6 +26,12 @@ Voice = Annotated[
 Price = Annotated[int, Field(strict=True, ge=0, le=MAX_PRICE)]
 
 
+class TTSRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: Prompt
+
+
 class ProductCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

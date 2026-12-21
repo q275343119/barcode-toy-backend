@@ -6,8 +6,7 @@ from dataclasses import dataclass
 
 from app.core.config import Settings
 from app.core.errors import AppError
-from app.domain.product import Product
-from app.domain.speech import BYTES_PER_SECOND, speech_text
+from app.domain.speech import BYTES_PER_SECOND
 from app.infrastructure.cache.file_audio_cache import (
     CHUNK_SIZE,
     FileAudioCache,
@@ -57,11 +56,17 @@ class SpeechService:
 
         return stream()
 
-    async def stream(
-        self, product: Product, state: SpeechState
+    def stream_uncached(
+        self, text: str, state: SpeechState
     ) -> AsyncGenerator[bytes, None]:
-        text = speech_text(product)
-        voice = product.voice or self.settings.default_voice
+        return self._generate(
+            text, self.settings.default_voice, self.settings.default_speech_rate, state
+        )
+
+    async def stream_text(
+        self, text: str, state: SpeechState, *, voice: str | None = None
+    ) -> AsyncGenerator[bytes, None]:
+        voice = voice or self.settings.default_voice
         rate = self.settings.default_speech_rate
         key = cache_key(text, voice, rate, self.tts.name, self.tts.version)
         try:
@@ -70,11 +75,13 @@ class SpeechService:
                     cached = self.cache.open(key, self.max_bytes)
                     if cached is None:
                         state.cache_status = "miss"
-                        async with aclosing(
-                            self._generate(key, text, voice, rate, state)
-                        ) as stream:
-                            async for chunk in stream:
-                                yield chunk
+                        with self.cache.writer(key) as file:
+                            async with aclosing(
+                                self._generate(text, voice, rate, state)
+                            ) as stream:
+                                async for chunk in stream:
+                                    file.write(chunk)
+                                    yield chunk
                         return
                 state.cache_status = "hit"
                 with cached:
@@ -86,38 +93,32 @@ class SpeechService:
             ) from exc
 
     async def _generate(
-        self, key: str, text: str, voice: str, rate: int, state: SpeechState
+        self, text: str, voice: str, rate: int, state: SpeechState
     ) -> AsyncGenerator[bytes, None]:
         started = time.monotonic()
         deadline = asyncio.get_running_loop().time() + self.settings.tts_timeout_seconds
         size = 0
-        with self.cache.writer(key) as file:
-            try:
-                async with aclosing(self.tts.stream_pcm(text, voice, rate)) as stream:
-                    while True:
-                        try:
-                            async with asyncio.timeout_at(deadline):
-                                chunk = await anext(stream)
-                        except StopAsyncIteration:
-                            break
-                        if not chunk:
-                            continue
-                        if len(chunk) % 2 or size + len(chunk) > self.max_bytes:
-                            raise AppError(
-                                503, "audio_generation_failed", "Invalid PCM stream"
-                            )
-                        if size == 0:
-                            state.tts_first_chunk_ms = (
-                                time.monotonic() - started
-                            ) * 1000
-                        size += len(chunk)
-                        file.write(chunk)
-                        yield chunk
-                if not size:
-                    raise AppError(503, "audio_generation_failed", "Empty PCM stream")
-            except TimeoutError as exc:
-                raise AppError(
-                    503, "tts_timeout", "Speech synthesis timed out"
-                ) from exc
-            finally:
-                state.tts_ms = (time.monotonic() - started) * 1000
+        try:
+            async with aclosing(self.tts.stream_pcm(text, voice, rate)) as stream:
+                while True:
+                    try:
+                        async with asyncio.timeout_at(deadline):
+                            chunk = await anext(stream)
+                    except StopAsyncIteration:
+                        break
+                    if not chunk:
+                        continue
+                    if len(chunk) % 2 or size + len(chunk) > self.max_bytes:
+                        raise AppError(
+                            503, "audio_generation_failed", "Invalid PCM stream"
+                        )
+                    if size == 0:
+                        state.tts_first_chunk_ms = (time.monotonic() - started) * 1000
+                    size += len(chunk)
+                    yield chunk
+            if not size:
+                raise AppError(503, "audio_generation_failed", "Empty PCM stream")
+        except TimeoutError as exc:
+            raise AppError(503, "tts_timeout", "Speech synthesis timed out") from exc
+        finally:
+            state.tts_ms = (time.monotonic() - started) * 1000
