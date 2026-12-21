@@ -37,7 +37,9 @@ def test_cache_key():
     parameters = ["可口可乐，三元五角", "voice", 0, "fake", "v1"]
     key = cache_key(*parameters)
     assert key == cache_key(*parameters)
-    for index, change in enumerate(["可口可乐，四元", "other", 20, "azure", "v2"]):
+    for index, change in enumerate(
+        ["可口可乐，四元", "other", 20, "sherpa-onnx", "v2"]
+    ):
         updated = parameters.copy()
         updated[index] = change
         assert key != cache_key(*updated)

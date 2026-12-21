@@ -2,7 +2,10 @@ FROM python:3.11-slim
 COPY --from=ghcr.io/astral-sh/uv:0.9.26 /uv /usr/local/bin/uv
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && uv sync --locked --no-dev \
     && useradd --system --uid 10001 appuser \
     && install -d -o 10001 -g 10001 /app/data
 COPY app app

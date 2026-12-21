@@ -142,7 +142,9 @@ DATABASE_URL=sqlite+aiosqlite:///./data/app.db
 AUDIO_CACHE_DIR=./data/audio-cache
 DEFAULT_VOICE=...
 DEFAULT_SPEECH_RATE=...
-TTS_PROVIDER=fake
+TTS_PROVIDER=sherpa
+TTS_MODEL_DIR=./data/tts/vits-melo-tts-zh_en
+TTS_NUM_THREADS=2
 DEVICE_API_KEYS=...
 ADMIN_API_KEY=...
 TTS_TIMEOUT_SECONDS=10
@@ -347,7 +349,7 @@ class TTSAdapter(Protocol):
 - 超时和供应商错误转换为领域错误，不把 SDK 异常泄露到 API。
 - 在响应已经开始后发生错误时，记录流中断；HTTP 状态码此时通常无法更改。
 
-先实现 `FakeTTSAdapter`：从测试夹具或静态 PCM 文件分块读取，确保在选定真实 TTS 前也能完成接口和 ESP32 联调。
+`FakeTTSAdapter` 用于接口和设备联调。默认 `SherpaTTSAdapter` 在启动时加载本地 MeloTTS 模型，整句合成后转换为 16 kHz 单声道 S16LE，按偶数字节分块发送。首次响应延迟包含整句推理和重采样。
 
 ## 11. 流式响应实现
 

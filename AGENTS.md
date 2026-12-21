@@ -11,14 +11,14 @@
 - `app/main.py` 装配服务、处理错误和提供健康检查。`app/api/v1/` 负责 HTTP 接口。
 - `app/application/` 编排商品和播报用例，`app/domain/` 存放不依赖 Web 框架和 ORM 的纯业务逻辑。
 - `app/infrastructure/database/` 管理 SQLite 和仓储。修改结构时新增 Alembic 迁移，并验证迁移能在已有数据上执行。
-- `app/infrastructure/tts/` 实现 TTS 适配器。测试使用 Fake 或模拟 HTTP 上游。
+- `app/infrastructure/tts/` 实现 TTS 适配器。测试使用 Fake 或注入的模型替身。真实合成验证使用 README 中的离线模型。
 - `app/infrastructure/cache/` 管理 PCM 缓存。部署假设为一个 Uvicorn worker。
 
 ## 开发约定
 
 - 条码始终是字符串，保留前导零。路径中的自定义条码按 URL 段编码。
 - 价格使用整数分。`PATCH` 只修改提交的字段，`voice` 和 `custom_speech_text` 可显式清空，商品下架使用 `status=inactive`。
-- PCM 固定为 16 kHz、16 bit、单声道、S16LE。每块必须偶数字节。用例先取得首块再提交响应头，已提交后的异常应终止流。
+- PCM 固定为 16 kHz、16 bit、单声道、S16LE。每块必须偶数字节。用例先取得首块再提交响应头，已提交后的异常应终止流。当前 sherpa-onnx 模型整句合成后再分块发送。
 - 缓存按最终文本和合成参数寻址。完整流经原子替换发布，取消和异常必须清理临时文件。适配器有影响音频的变更时更新版本标识。
 - 设备和管理凭证分开。环境变量注入生产密钥，日志只能记录派生设备标识。使用单 worker 或先调整锁和数据存储设计。
 - 真实设备测试应记录固件版本、UART 输入、HTTP 传输和 I²S 播放结果。用真机确认代理和家庭 Wi-Fi 下的端到端行为。

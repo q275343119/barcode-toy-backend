@@ -14,13 +14,13 @@ class Settings(BaseSettings):
     static_audio_dir: Path = Path("static_audio")
     cache_max_bytes: int = Field(default=64 * 1024 * 1024, gt=0)
     cache_max_age_seconds: int = Field(default=30 * 86400, gt=0)
-    tts_provider: Literal["fake", "azure"] = "fake"
-    default_voice: str = "zh-CN-XiaoxiaoNeural"
+    tts_provider: Literal["fake", "sherpa"] = "sherpa"
+    default_voice: str = "0"
+    tts_model_dir: Path = Path("data/tts/vits-melo-tts-zh_en")
+    tts_num_threads: int = Field(default=2, gt=0)
     default_speech_rate: int = Field(default=0, ge=-50, le=100)
     tts_timeout_seconds: float = Field(default=10, gt=0)
     max_speech_seconds: int = Field(default=15, gt=0)
-    azure_speech_region: str = Field(default="", pattern=r"^[a-z0-9]*$")
-    azure_speech_key: SecretStr = SecretStr("")
     device_api_keys: dict[str, SecretStr] = Field(default_factory=dict)
     admin_api_key: SecretStr = SecretStr("")
     device_requests_per_minute: int = Field(default=60, gt=0)
@@ -40,8 +40,4 @@ class Settings(BaseSettings):
             raise ValueError("Device and admin keys must be distinct")
         if self.app_env == "production" and (not admin or not keys):
             raise ValueError("Production requires device and admin credentials")
-        if self.tts_provider == "azure" and (
-            not self.azure_speech_region or not self.azure_speech_key.get_secret_value()
-        ):
-            raise ValueError("Azure Speech requires a region and key")
         return self

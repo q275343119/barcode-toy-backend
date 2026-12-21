@@ -1,8 +1,8 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -19,9 +19,9 @@ from app.core.security import AccessControl
 from app.infrastructure.cache.file_audio_cache import FileAudioCache
 from app.infrastructure.database.repositories import ProductRepository
 from app.infrastructure.database.session import make_engine
-from app.infrastructure.tts.azure import AzureTTSAdapter
 from app.infrastructure.tts.base import TTSAdapter
 from app.infrastructure.tts.fake import FakeTTSAdapter
+from app.infrastructure.tts.sherpa import SherpaTTSAdapter
 
 
 def create_app(
@@ -46,24 +46,22 @@ def create_app(
         for temporary in cache.directory.glob("*/*/*.tmp"):
             temporary.unlink(missing_ok=True)
         cache.prune()
+        local_tts = None
         try:
-            async with httpx.AsyncClient(timeout=config.tts_timeout_seconds) as client:
-                tts = adapter
-                if tts is None:
-                    tts = (
-                        AzureTTSAdapter(
-                            client,
-                            config.azure_speech_region,
-                            config.azure_speech_key.get_secret_value(),
-                        )
-                        if config.tts_provider == "azure"
-                        else FakeTTSAdapter()
-                    )
-                app.state.products = ProductRepository(engine)
-                app.state.access = AccessControl(config)
-                app.state.speech = SpeechService(config, cache, tts)
-                yield
+            tts = adapter
+            if tts is None:
+                if config.tts_provider == "sherpa":
+                    local_tts = await asyncio.to_thread(SherpaTTSAdapter, config)
+                    tts = local_tts
+                else:
+                    tts = FakeTTSAdapter()
+            app.state.products = ProductRepository(engine)
+            app.state.access = AccessControl(config)
+            app.state.speech = SpeechService(config, cache, tts)
+            yield
         finally:
+            if local_tts is not None:
+                await asyncio.to_thread(local_tts.close)
             await engine.dispose()
 
     public_docs = config.app_env != "production"

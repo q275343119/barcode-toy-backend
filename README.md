@@ -4,7 +4,9 @@ ESP32 通过条码查询本地商品，接收商品名称和人民币售价的 P
 
 ## 本地运行
 
-安装 Python 3.11+ 和 uv，从项目根目录执行。PowerShell 使用 `Copy-Item .env.example .env` 复制配置。
+安装 Python 3.11+、uv 和 FFmpeg，确认 `ffmpeg -version` 可运行。默认使用 sherpa-onnx 在 CPU 上离线合成。首次需要把 [MeloTTS 中英模型包](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-melo-tts-zh_en.tar.bz2) 解压到 `data/tts/`，使模型文件位于 `data/tts/vits-melo-tts-zh_en/model.onnx`。模型目录不纳入 Git。
+
+已有 `.env` 时，设置 `TTS_PROVIDER=sherpa`，将 `DEFAULT_VOICE` 设为 `0`，并保留现有设备密钥、管理密钥与数据库路径。已有模型放在其他位置时设置 `TTS_MODEL_DIR`。在 Windows 上，优先使用相对于项目根目录的 ASCII 模型路径，避免模型加载器无法打开含中文字符的绝对路径。新环境从项目根目录执行以下命令，PowerShell 使用 `Copy-Item .env.example .env` 复制配置。
 
 ```sh
 cp .env.example .env
@@ -23,10 +25,10 @@ uv run uvicorn app.main:app --reload --no-access-log
 
 ```sh
 curl -fsS -N -D - -H "Authorization: Bearer local-device-key" http://127.0.0.1:8000/api/v1/products/01234567/speech -o sample.pcm
-ffplay -f s16le -ar 16000 -ac 1 sample.pcm
+ffmpeg -f s16le -ar 16000 -ac 1 -i sample.pcm sample.wav
 ```
 
-默认 Fake TTS 输出合成测试音。配置 `TTS_PROVIDER=azure`、`AZURE_SPEECH_REGION` 和 `AZURE_SPEECH_KEY` 即可启用中文合成，默认音色为 `zh-CN-XiaoxiaoNeural`。适配器请求 Azure Speech 的原始 16 kHz 单声道 PCM，并逐块读取 HTTP 响应。商品最终播报文本会发送给 Azure。可通过 `DEFAULT_VOICE`、`DEFAULT_SPEECH_RATE` 和商品的 `voice` 调整声音。 [Azure Speech REST API](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/rest-text-to-speech)
+sherpa-onnx 在启动时加载模型，合成整句后转成 16 kHz 单声道 S16LE PCM，再分块发送。缓存命中时直接读取已有 PCM，模型文件变化会产生新的缓存键。默认使用一个合成任务、两个 CPU 推理线程，可通过 `TTS_NUM_THREADS` 调整推理线程数。当前模型只有一个说话人，`DEFAULT_VOICE=0`。英文品牌发音取决于模型词典，可以用商品的 `custom_speech_text` 设置中文读法。需要测试音时显式设置 `TTS_PROVIDER=fake`。 [模型说明](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html#vits-melo-tts-zh-en-chinese-english-1-speaker)
 
 ## 接口约定
 
@@ -47,7 +49,7 @@ ffplay -f s16le -ar 16000 -ac 1 sample.pcm
 ```sh
 docker build -t barcode-toy-backend .
 docker run --rm --env-file production.env -v barcode-data:/app/data barcode-toy-backend alembic upgrade head
-docker run --rm --env-file production.env -v barcode-data:/app/data -p 127.0.0.1:8000:8000 barcode-toy-backend
+docker run --rm --env-file production.env -v barcode-data:/app/data --mount "type=bind,source=/absolute/path/vits-melo-tts-zh_en,target=/models/melo,readonly" -e TTS_MODEL_DIR=/models/melo -p 127.0.0.1:8000:8000 barcode-toy-backend
 ```
 
 生产配置设置 `APP_ENV=production`，以不同随机密钥替换示例值。每台设备在 `DEVICE_API_KEYS` 的 JSON 对象中拥有独立条目。`production.env` 应通过受控的环境文件或 Secret 提供。绑定宿主目录时，给容器用户 UID 10001 授予数据目录写权限。
@@ -63,4 +65,4 @@ uv run ruff format --check .
 uv run mypy app
 ```
 
-集成测试使用临时 SQLite 和 Fake TTS。上线前还要在所选 Azure 区域验证首包及长句时延，并用实际 ESP32、扫码模组和 I²S 扬声器验证 TLS、chunked、代理和弱网表现。
+集成测试使用临时 SQLite 和 Fake TTS。上线前还要在目标机器验证模型加载、首包及并发延迟，并用实际 ESP32、扫码模组和 I²S 扬声器验证 TLS、chunked、代理和弱网表现。
