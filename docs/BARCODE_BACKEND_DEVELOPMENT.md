@@ -504,7 +504,7 @@ response_bytes, duration_ms, error_code
 
 ## 17. 本地开发
 
-建议提供以下命令，但具体工具由项目初始化时决定：
+使用 uv 安装 `pyproject.toml` 中的依赖。Windows 和 Linux 可以各自在终端设置 `UV_DEFAULT_INDEX`，使用当前环境可访问的包源。生成的 `uv.lock` 仅在本地使用。配置示例见 [README 的本地运行说明](../README.md#本地运行)。
 
 ```bash
 # 安装依赖
@@ -530,6 +530,7 @@ uv run mypy app
 ### 18.1 MVP
 
 - 一个应用容器。
+- Docker 在 Linux 镜像内解析并安装 Python 依赖。需要使用部署环境的包源时，为 `docker build` 设置 `--build-arg UV_DEFAULT_INDEX=<源地址>`。
 - 一个 Uvicorn worker。
 - SQLite 数据库和音频缓存挂载到持久化卷。
 - 反向代理或托管平台负责 TLS。

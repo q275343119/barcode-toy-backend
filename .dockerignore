@@ -3,6 +3,7 @@
 .env
 .venv
 .uv-cache
+/uv.lock
 data
 tests
 **/__pycache__

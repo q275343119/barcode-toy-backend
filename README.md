@@ -6,11 +6,18 @@ ESP32 通过条码查询本地商品，接收商品名称和人民币售价的 P
 
 安装 Python 3.11+、uv 和 FFmpeg，确认 `ffmpeg -version` 可运行。默认使用 sherpa-onnx 在 CPU 上离线合成。首次需要把 [MeloTTS 中英模型包](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-melo-tts-zh_en.tar.bz2) 解压到 `data/tts/`，使模型文件位于 `data/tts/vits-melo-tts-zh_en/model.onnx`。模型目录不纳入 Git。
 
-已有 `.env` 时，设置 `TTS_PROVIDER=sherpa`，将 `DEFAULT_VOICE` 设为 `0`，并保留现有设备密钥、管理密钥与数据库路径。已有模型放在其他位置时设置 `TTS_MODEL_DIR`。在 Windows 上，优先使用相对于项目根目录的 ASCII 模型路径，避免模型加载器无法打开含中文字符的绝对路径。新环境从项目根目录执行以下命令，PowerShell 使用 `Copy-Item .env.example .env` 复制配置。
+已有 `.env` 时，设置 `TTS_PROVIDER=sherpa`，将 `DEFAULT_VOICE` 设为 `0`，并保留现有设备密钥、管理密钥与数据库路径。已有模型放在其他位置时设置 `TTS_MODEL_DIR`。在 Windows 上，优先使用相对于项目根目录的 ASCII 模型路径，避免模型加载器无法打开含中文字符的绝对路径。
+
+uv 根据 `pyproject.toml` 安装依赖，生成的 `uv.lock` 仅在当前环境使用。默认使用 PyPI。需要换源时，在执行安装和启动命令的终端设置 `UV_DEFAULT_INDEX`，将示例地址替换成当前机器可访问的 PyPI 兼容源。
+
+- Windows PowerShell 使用 `$env:UV_DEFAULT_INDEX = "https://mirror.example.com/simple/"`。
+- Linux shell 使用 `export UV_DEFAULT_INDEX=https://mirror.example.com/simple/`。
+
+新环境从项目根目录执行以下命令，PowerShell 使用 `Copy-Item .env.example .env` 复制配置。
 
 ```sh
 cp .env.example .env
-uv sync --locked
+uv sync
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload --no-access-log
 ```
@@ -48,6 +55,8 @@ sherpa-onnx 在启动时加载模型，合成整句后转成 16 kHz 单声道 S1
 `/readyz` 检查已迁移的商品表和缓存目录，并报告当前 TTS 适配器。服务日志按请求输出 JSON，包含首字节、TTS 耗时、缓存状态和流中断，可据此计算延迟分位数与命中率。
 
 ## 部署
+
+Docker 构建在 Linux 镜像内安装依赖，默认使用 PyPI。部署网络需要换源时，在下面的 `docker build` 命令中加上 `--build-arg UV_DEFAULT_INDEX=https://mirror.example.com/simple/`，并替换为构建环境可访问的源地址。
 
 ```sh
 docker build -t barcode-toy-backend .

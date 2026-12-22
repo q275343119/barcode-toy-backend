@@ -25,8 +25,10 @@
 
 ## 提交前验证
 
+各环境使用可访问的包源。需要指定源时，在运行以下命令前设置 `UV_DEFAULT_INDEX`。`uv sync` 生成的 `uv.lock` 仅在本地使用。
+
 ```sh
-uv sync --locked
+uv sync
 uv run alembic upgrade head
 uv run pytest
 uv run ruff check .
