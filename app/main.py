@@ -2,14 +2,17 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1.admin_products import router as admin_router
+from app.api.v1.pending_barcodes import router as pending_barcodes_router
 from app.api.v1.products import router as device_router
 from app.api.v1.tts import router as tts_router
 from app.application.speech_service import SpeechService
@@ -74,8 +77,14 @@ def create_app(
     )
     app.add_middleware(RequestContext)
     app.include_router(admin_router)
+    app.include_router(pending_barcodes_router)
     app.include_router(device_router)
     app.include_router(tts_router)
+    app.mount(
+        "/admin",
+        StaticFiles(directory=Path(__file__).with_name("admin"), html=True),
+        name="admin",
+    )
 
     @app.exception_handler(AppError)
     async def app_error(request: Request, exc: AppError) -> JSONResponse:
@@ -123,6 +132,9 @@ def create_app(
         try:
             async with engine.connect() as connection:
                 await connection.execute(text("SELECT id FROM products LIMIT 1"))
+                await connection.execute(
+                    text("SELECT barcode FROM pending_barcodes LIMIT 1")
+                )
             cache.check_writable()
         except OSError as exc:
             raise AppError(

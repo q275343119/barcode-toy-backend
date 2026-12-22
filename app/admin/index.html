@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>条码玩具管理</title>
+  <link rel="stylesheet" href="./admin.css">
+  <script src="./admin.js" defer></script>
+</head>
+<body>
+  <header><div class="shell"><h1>条码玩具管理</h1><button id="lock" hidden>锁定</button></div></header>
+  <main class="shell">
+    <section id="unlock" class="panel">
+      <form id="unlock-form">
+        <label for="key">管理密钥</label>
+        <input id="key" type="password" autocomplete="off" required>
+        <button class="primary" type="submit">进入后台</button>
+      </form>
+    </section>
+    <p id="notice" role="status" hidden></p>
+    <section id="workspace" hidden>
+      <nav aria-label="管理页面">
+        <button id="products-tab" aria-pressed="true">商品</button>
+        <button id="pending-tab" aria-pressed="false">待录入条码</button>
+      </nav>
+      <section id="products" class="panel">
+        <div class="toolbar">
+          <form id="search-form" role="search">
+            <label for="search" class="sr-only">搜索商品</label>
+            <input id="search" type="search" maxlength="100" placeholder="搜索名称或条码">
+            <button type="submit">搜索</button>
+          </form>
+          <button id="add" class="primary">新增商品</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">条码</th><th scope="col">名称</th><th scope="col">价格</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+            <tbody id="product-rows"></tbody>
+          </table>
+        </div>
+        <p id="products-empty" class="empty" hidden>没有符合条件的商品。</p>
+      </section>
+      <section id="pending" class="panel" hidden>
+        <div class="toolbar"><h2>待录入条码</h2><button id="refresh">刷新</button></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">条码</th><th scope="col">最近扫描</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+            <tbody id="pending-rows"></tbody>
+          </table>
+        </div>
+        <p id="pending-empty" class="empty" hidden>清单暂无条码。</p>
+      </section>
+    </section>
+  </main>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form id="product-form">
+      <h2 id="editor-title"></h2>
+      <div class="fields">
+        <label>条码<input id="barcode" maxlength="64" required></label>
+        <label>名称<input id="name" maxlength="100" required></label>
+        <label>价格（元）<input id="price" inputmode="decimal" maxlength="20" pattern="[0-9]+(\.[0-9]{1,2})?" placeholder="例如 3.50" required></label>
+        <label>状态<select id="status"><option value="active">上架</option><option value="inactive">下架</option></select></label>
+        <label>自定义播报<textarea id="speech" rows="2" maxlength="100"></textarea></label>
+        <label>音色<input id="voice" maxlength="50"></label>
+      </div>
+      <p id="speech-preview" class="hint" hidden></p>
+      <p id="editor-error" class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button id="edit" class="primary" type="button" hidden>编辑</button>
+        <button id="close" type="button">关闭</button>
+        <button id="save" class="primary" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

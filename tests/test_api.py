@@ -1,14 +1,19 @@
 import asyncio
+import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 
 import httpx
 import pytest
 from alembic.config import Config
+from sqlalchemy.exc import SQLAlchemyError
 
 from alembic import command
 from app.core.config import Settings
 from app.core.errors import AppError
+from app.infrastructure.database.repositories import ProductRepository
+from app.infrastructure.database.session import make_engine
 from app.infrastructure.tts.fake import FakeTTSAdapter
 from app.main import create_app
 
@@ -17,6 +22,7 @@ DEVICE = {"Authorization": "Bearer device-key"}
 OTHER_DEVICE = {"Authorization": "Bearer second-key"}
 PRODUCTS = "/api/v1/products"
 ADMIN_PRODUCTS = "/api/v1/admin/products"
+PENDING = "/api/v1/admin/pending-barcodes"
 PRODUCT = {"barcode": " 01234567\r\n", "name": "可口可乐", "price_minor": 350}
 SPEECH = f"{PRODUCTS}/01234567/speech"
 
@@ -146,6 +152,129 @@ async def test_encoded_segments(backend):
         f"{PRODUCTS}/toy%2Fspeech%252F%3F%23/speech", headers=DEVICE
     )
     assert response.headers["X-Result"] == "product_found"
+
+
+async def test_admin_page_and_product_list(backend):
+    _, client, _, _ = backend
+    page = await client.get("/admin", follow_redirects=True)
+    assert page.status_code == 200
+    assert "待录入条码" in page.text
+    assert (await client.get("/admin/admin.js")).status_code == 200
+    assert (await client.get(ADMIN_PRODUCTS, headers=DEVICE)).status_code == 401
+    assert (await client.get(PENDING)).status_code == 401
+
+    await add_product(client, name="可乐100%", price_minor=2**63 - 1)
+    await add_product(client, barcode="000001", name="可乐特价", status="inactive")
+    filtered = await client.get(ADMIN_PRODUCTS, params={"q": "可乐"}, headers=ADMIN)
+    assert [item["barcode"] for item in filtered.json()] == ["01234567", "000001"]
+    assert filtered.json()[0]["price_yuan"] == "92233720368547758.07"
+    literal = await client.get(ADMIN_PRODUCTS, params={"q": "%"}, headers=ADMIN)
+    assert [item["barcode"] for item in literal.json()] == ["01234567"]
+    by_barcode = await client.get(ADMIN_PRODUCTS, params={"q": "00000"}, headers=ADMIN)
+    assert [item["barcode"] for item in by_barcode.json()] == ["000001"]
+
+
+async def test_pending_barcodes_workflow(backend):
+    _, client, _, _ = backend
+    assert (
+        await client.get(f"{PRODUCTS}/lookup-only", headers=DEVICE)
+    ).status_code == 404
+    assert (await client.get(SPEECH)).status_code == 401
+    assert (await client.get(PENDING, headers=ADMIN)).json() == []
+
+    first = await client.get(SPEECH, headers=DEVICE)
+    assert first.headers["X-Result"] == "product_not_found"
+    initial = (await client.get(PENDING, headers=ADMIN)).json()
+    await client.get(f"{PRODUCTS}/next/speech", headers=DEVICE)
+    await client.get(SPEECH, headers=DEVICE)
+    items = (await client.get(PENDING, headers=ADMIN)).json()
+    assert [entry["barcode"] for entry in items] == ["01234567", "next"]
+    assert items[0]["last_scanned_at"] > initial[0]["last_scanned_at"]
+
+    path = f"{PENDING}/01234567"
+    await client.patch(path, headers=ADMIN, json={"ignored": True})
+    await client.get(SPEECH, headers=DEVICE)
+    items = (await client.get(PENDING, headers=ADMIN)).json()
+    assert [(item["barcode"], item["ignored"]) for item in items] == [
+        ("next", False),
+        ("01234567", True),
+    ]
+    restored = await client.patch(path, headers=ADMIN, json={"ignored": False})
+    assert restored.json()["ignored"] is False
+    invalid = await client.post(
+        ADMIN_PRODUCTS, headers=ADMIN, json={**PRODUCT, "price_minor": -1}
+    )
+    assert invalid.status_code == 422
+    assert len((await client.get(PENDING, headers=ADMIN)).json()) == 2
+
+    await client.patch(path, headers=ADMIN, json={"ignored": True})
+    await add_product(client, status="inactive")
+    inactive = await client.get(SPEECH, headers=DEVICE)
+    assert inactive.headers["X-Result"] == "product_inactive"
+    items = (await client.get(PENDING, headers=ADMIN)).json()
+    assert [item["barcode"] for item in items] == ["next"]
+    assert (
+        await client.patch(path, headers=ADMIN, json={"ignored": False})
+    ).status_code == 404
+
+
+async def test_concurrent_unknown_scans_and_product_creation(backend):
+    app, client, _, _ = backend
+    repo = app.state.products
+    await asyncio.gather(*(repo.record_unknown_scan("01234567") for _ in range(5)))
+    assert len((await client.get(PENDING, headers=ADMIN)).json()) == 1
+    await asyncio.gather(
+        add_product(client), *(repo.record_unknown_scan("01234567") for _ in range(5))
+    )
+    assert (await client.get(PENDING, headers=ADMIN)).json() == []
+
+
+async def test_pending_write_failure_preserves_unknown_audio(backend, monkeypatch):
+    app, client, _, _ = backend
+
+    async def fail_to_record(barcode):
+        raise SQLAlchemyError("pending write failed")
+
+    monkeypatch.setattr(app.state.products, "record_unknown_scan", fail_to_record)
+    response = await client.get(SPEECH, headers=DEVICE)
+    assert response.status_code == 200
+    assert response.headers["X-Result"] == "product_not_found"
+    assert response.headers["Content-Type"].startswith("audio/pcm")
+    assert response.content and len(response.content) % 2 == 0
+
+
+async def test_pending_migration_preserves_existing_products(tmp_path, monkeypatch):
+    db = tmp_path / "existing.db"
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db.as_posix()}")
+    config = Config("alembic.ini")
+    await asyncio.to_thread(command.upgrade, config, "0001")
+    with closing(sqlite3.connect(db)) as connection:
+        connection.execute(
+            """
+            INSERT INTO products (
+                barcode, barcode_type, name, price_minor, currency, status,
+                source, created_at, updated_at
+            ) VALUES ('01234567', 'custom', '可口可乐', 350, 'CNY', 'active',
+                      'manual', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            """
+        )
+        connection.commit()
+
+    await asyncio.to_thread(command.upgrade, config, "head")
+    engine = make_engine(Settings())
+    try:
+        repo = ProductRepository(engine)
+        assert [product.barcode for product in await repo.list_products("")] == [
+            "01234567"
+        ]
+        await repo.record_unknown_scan("01234567")
+        await repo.record_unknown_scan("000001")
+        assert [entry.barcode for entry in await repo.list_pending_barcodes()] == [
+            "000001"
+        ]
+    finally:
+        await engine.dispose()
 
 
 async def test_pcm_cache_single_flight_and_price_change(backend):

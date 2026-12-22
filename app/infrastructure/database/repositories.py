@@ -1,12 +1,13 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import DateTime, delete, false, func, literal, or_, select, update
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.core.errors import AppError
-from app.domain.product import Product, classify_barcode
-from app.infrastructure.database.models import ProductRow
+from app.domain.product import PendingBarcode, Product, classify_barcode
+from app.infrastructure.database.models import PendingBarcodeRow, ProductRow
 
 
 class ProductRepository:
@@ -33,6 +34,11 @@ class ProductRepository:
             async with self.sessions.begin() as session:
                 session.add(row)
                 await session.flush()
+                await session.execute(
+                    delete(PendingBarcodeRow).where(
+                        PendingBarcodeRow.barcode == row.barcode
+                    )
+                )
         except IntegrityError as exc:
             if "products.barcode" in str(exc.orig):
                 raise AppError(
@@ -40,6 +46,65 @@ class ProductRepository:
                 ) from exc
             raise
         return row.to_domain()
+
+    async def list_products(self, query: str) -> list[Product]:
+        statement = select(ProductRow).order_by(
+            ProductRow.status, ProductRow.updated_at.desc(), ProductRow.barcode
+        )
+        if query:
+            statement = statement.where(
+                or_(
+                    ProductRow.name.icontains(query, autoescape=True),
+                    ProductRow.barcode.icontains(query, autoescape=True),
+                )
+            )
+        async with self.sessions() as session:
+            return [row.to_domain() for row in await session.scalars(statement)]
+
+    async def record_unknown_scan(self, barcode: str) -> None:
+        product_exists = (
+            select(ProductRow.id).where(ProductRow.barcode == barcode).exists()
+        )
+        # Keep the existence check in the write statement to serialize with product creation.
+        scan = insert(PendingBarcodeRow).from_select(
+            ["barcode", "last_scanned_at", "ignored"],
+            select(
+                literal(barcode), literal(datetime.now(UTC), DateTime()), false()
+            ).where(~product_exists),
+        )
+        async with self.sessions.begin() as session:
+            await session.execute(
+                scan.on_conflict_do_update(
+                    index_elements=[PendingBarcodeRow.barcode],
+                    set_={
+                        "last_scanned_at": func.max(
+                            PendingBarcodeRow.last_scanned_at,
+                            scan.excluded.last_scanned_at,
+                        )
+                    },
+                )
+            )
+
+    async def list_pending_barcodes(self) -> list[PendingBarcode]:
+        statement = select(PendingBarcodeRow).order_by(
+            PendingBarcodeRow.ignored,
+            PendingBarcodeRow.last_scanned_at.desc(),
+            PendingBarcodeRow.barcode,
+        )
+        async with self.sessions() as session:
+            return [row.to_domain() for row in await session.scalars(statement)]
+
+    async def set_barcode_ignored(
+        self, barcode: str, ignored: bool
+    ) -> PendingBarcode | None:
+        async with self.sessions.begin() as session:
+            row = await session.scalar(
+                update(PendingBarcodeRow)
+                .where(PendingBarcodeRow.barcode == barcode)
+                .values(ignored=ignored)
+                .returning(PendingBarcodeRow)
+            )
+            return row.to_domain() if row else None
 
     async def patch(self, barcode: str, values: dict[str, object]) -> Product | None:
         if not values:

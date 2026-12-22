@@ -7,6 +7,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    computed_field,
     model_validator,
 )
 
@@ -86,6 +87,25 @@ class ProductAdmin(ProductLookup):
     source: str
     created_at: datetime
     updated_at: datetime
+
+    @computed_field
+    def price_yuan(self) -> str:
+        yuan, cents = divmod(self.price_minor, 100)
+        return f"{yuan}.{cents:02d}"
+
+
+class PendingBarcodeView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    barcode: str
+    last_scanned_at: datetime
+    ignored: bool
+
+
+class PendingBarcodePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ignored: Annotated[bool, Field(strict=True)]
 
 
 class ErrorInfo(BaseModel):

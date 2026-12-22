@@ -1,13 +1,26 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, String
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from app.domain.product import BarcodeType, Product, Status
+from app.domain.product import BarcodeType, PendingBarcode, Product, Status
 
 
 class Base(DeclarativeBase):
     pass
+
+
+class PendingBarcodeRow(Base):
+    __tablename__ = "pending_barcodes"
+
+    barcode: Mapped[str] = mapped_column(String(64), primary_key=True)
+    last_scanned_at: Mapped[datetime] = mapped_column(DateTime)
+    ignored: Mapped[bool] = mapped_column(Boolean)
+
+    def to_domain(self) -> PendingBarcode:
+        return PendingBarcode(
+            self.barcode, self.last_scanned_at.replace(tzinfo=UTC), self.ignored
+        )
 
 
 class ProductRow(Base):
@@ -32,8 +45,6 @@ class ProductRow(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime)
 
     def to_domain(self) -> Product:
-        from datetime import UTC
-
         return Product(
             self.barcode,
             self.barcode_type,
