@@ -38,3 +38,10 @@ class Product:
     source: str
     created_at: datetime
     updated_at: datetime
+
+
+@dataclass(frozen=True)
+class PendingBarcode:
+    barcode: str
+    last_scanned_at: datetime
+    ignored: bool

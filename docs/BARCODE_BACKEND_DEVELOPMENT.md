@@ -120,17 +120,17 @@ barcode-backend/
 
 不在商品表保存 `audio_url`。音频由播报文本和音频配置确定，属于可再生成缓存，不是商品的核心事实。
 
-### 5.2 可选的 product_lookup_events
+### 5.2 pending_barcodes
 
-MVP 初期可以只写结构化日志。若需要“待录入条码”列表，再增加查询事件表：
+Alembic 迁移 `0002` 新增 `pending_barcodes` 表。已有实例升级时运行 `uv run alembic upgrade head`。
 
-- `request_id`
-- `barcode`
-- `device_id_hash`
-- `result`
-- `occurred_at`
+| 字段 | 类型 | 约束 |
+| --- | --- | --- |
+| `barcode` | varchar(64) | 主键，保留前导零 |
+| `last_scanned_at` | datetime | UTC |
+| `ignored` | boolean | 非空，首次记录时为 `false` |
 
-不要保存设备密钥或不必要的个人信息。
+设备请求商品播报且未找到商品时聚合记录。重复扫描更新最近扫描时间。商品录入和移除对应待办在同一事务内完成。逐次扫描明细通过结构化请求日志查询。
 
 ## 6. 配置模型
 
@@ -274,6 +274,18 @@ PATCH 使用“未提供”和显式 `null` 可区分的 Pydantic 模型。更�
 `POST /api/v1/tts` 接收 JSON 对象 `{"text":"欢迎光临"}`。使用与条码查询相同的设备 Bearer 密钥及设备级限流。去除首尾空白后，文本长度为 1 至 100 个 Unicode 字符。播报使用默认音色和语速。
 
 成功时返回与商品播报相同的分块 PCM 格式，并设置 `X-Result: speech_generated`。两个播报接口共享静态故障提示。文本播报每次合成，跳过缓存读写并返回 `X-Cache: bypass`。请求文本不写入结构化请求日志。
+
+### 7.7 商品列表和待录入条码
+
+打开 `/admin`，输入现有 `ADMIN_API_KEY`。密钥保留在当前页面内存中，刷新后重新输入。以下 JSON 接口使用管理 Bearer 密钥。
+
+| 方法和路径 | 请求 | 返回 |
+| --- | --- | --- |
+| `GET /api/v1/admin/products` | 可选查询参数 `q`，按名称或条码做子串搜索 | 商品数组，下架商品排在末尾。每组按更新时间倒序排列 |
+| `GET /api/v1/admin/pending-barcodes` | 无 | 待录入数组，包含 `barcode`、`last_scanned_at` 和 `ignored`。已忽略条码排在末尾，每组按最近扫描时间倒序排列 |
+| `PATCH /api/v1/admin/pending-barcodes/{barcode}` | `{"ignored": true}` 或 `{"ignored": false}` | 更新后的条码记录。记录不存在时返回 404 和 `pending_barcode_not_found` |
+
+商品管理接口返回 `price_yuan` 十进制字符串供页面精确显示，提交价格仍使用整数分 `price_minor`。待办写入失败时，请求日志的 `error_code` 记录 `pending_barcode_write_failed`，设备继续收到未知商品提示音。
 
 ## 8. 错误模型
 

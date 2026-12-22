@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.dependencies import BarcodeParam, RepositoryDep, admin_auth
 from app.application.product_service import find_product
@@ -8,6 +10,16 @@ from app.schemas import ErrorResponse, ProductAdmin, ProductCreate, ProductPatch
 router = APIRouter(
     prefix="/api/v1/admin/products", tags=["admin"], dependencies=[Depends(admin_auth)]
 )
+
+
+@router.get("")
+async def list_products(
+    repo: RepositoryDep, q: Annotated[str, Query(max_length=100)] = ""
+) -> list[ProductAdmin]:
+    return [
+        ProductAdmin.from_product(product)
+        for product in await repo.list_products(q.strip())
+    ]
 
 
 @router.post(

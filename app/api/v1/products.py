@@ -51,6 +51,11 @@ async def speech(
         result = "dependency_unavailable"
     except AppError as exc:
         result = exc.code
+    if result == "product_not_found":
+        try:
+            await repo.record_unknown_scan(barcode)
+        except SQLAlchemyError:
+            request.state.error_code = "pending_barcode_write_failed"
     if not hasattr(request.state, "product_result"):
         request.state.product_result = result
     return await fallback_pcm(request, service, result)
